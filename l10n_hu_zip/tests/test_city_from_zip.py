@@ -108,6 +108,8 @@ class TestCityFromZip(TransactionCase):
         self.assertFalse(_matches("Pest", "Budapest"))
 
     def test_relink_batch_without_tracking(self):
+        if "message_ids" not in self.env["res.partner"]._fields:
+            self.skipTest("mail is not installed: base_address_extended no longer depends on it")
         district_1 = self._hu_city("1011", "Budapest I")
         partner = self.env["res.partner"].create(
             {"name": "Tracked", "country_id": self.hungary.id, "city_id": district_1.id, "zip": "1124"}
@@ -147,7 +149,7 @@ class TestCityFromZip(TransactionCase):
     def test_relink_batch_through_parent(self):
         district_1 = self._hu_city("1011", "Budapest I")
         address = {"country_id": self.hungary.id, "city_id": district_1.id, "city": district_1.name, "zip": "1124", "street": "Fő utca 1"}
-        parent = self.env["res.partner"].create({"name": "Parent Kft", "is_company": True, **address})
+        parent = self.env["res.partner"].create({"name": "Parent Kft", **address})
         child = self.env["res.partner"].create({"name": "Child", "parent_id": parent.id, "type": "contact"})
         other = self.env["res.partner"].create(
             {"name": "Other", "parent_id": parent.id, "type": "contact"}
@@ -174,3 +176,38 @@ class TestCityFromZip(TransactionCase):
         )
         self.env["res.partner"]._l10n_hu_relink_batch(parent.id - 1)
         self.assertEqual(parent.city_id, self._hu_city("1124", "Budapest XII"))
+
+    def test_cron_resumes_and_finishes(self):
+        from unittest.mock import patch
+
+        from odoo.addons.l10n_hu_zip.models.res_partner import RELINK_PARAM
+
+        params = self.env["ir.config_parameter"].sudo()
+        district_1 = self._hu_city("1011", "Budapest I")
+        partner = self.env["res.partner"].create(
+            {"name": "Cron", "country_id": self.hungary.id, "city_id": district_1.id, "zip": "1124"}
+        )
+        params.set_int(RELINK_PARAM, partner.id - 1)
+        Cron = type(self.env["ir.cron"])
+        # no time left: the position is saved for the next run
+        with patch.object(Cron, "_commit_progress", return_value=0):
+            self.env["res.partner"]._cron_l10n_hu_relink_partners()
+        self.assertEqual(partner.city_id, self._hu_city("1124", "Budapest XII"))
+        self.assertGreaterEqual(params.get_int(RELINK_PARAM), partner.id)
+        # nothing left: the position is reset and the cron is deactivated
+        with patch.object(Cron, "_commit_progress", return_value=float("inf")) as progress:
+            self.env["res.partner"]._cron_l10n_hu_relink_partners()
+        self.assertEqual(params.get_int(RELINK_PARAM), 0)
+        progress.assert_called_with(remaining=0, deactivate=True)
+
+    def test_relink_concurrency_error_is_raised(self):
+        from unittest.mock import patch
+
+        from psycopg2.errors import SerializationFailure
+
+        partner = self.env["res.partner"].create({"name": "Busy", "country_id": self.hungary.id, "zip": "1124"})
+        with (
+            patch.object(type(partner), "write", side_effect=SerializationFailure()),
+            self.assertRaises(SerializationFailure),
+        ):
+            partner.l10n_hu_fix_city_from_zip()

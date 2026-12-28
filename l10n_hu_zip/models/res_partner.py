@@ -8,7 +8,7 @@ import unicodedata
 import psycopg2
 
 from odoo import api, models
-from odoo.service.model import PG_CONCURRENCY_ERRORS_TO_RETRY
+from odoo.sql_db import PG_CONCURRENCY_EXCEPTIONS_TO_RETRY
 
 _logger = logging.getLogger(__name__)
 
@@ -113,9 +113,9 @@ class ResPartner(models.Model):
             with self.env.cr.savepoint():
                 self.write(values)
             return self
+        except PG_CONCURRENCY_EXCEPTIONS_TO_RETRY:
+            raise  # the batch is retried as a whole
         except psycopg2.Error as error:
-            if error.pgcode in PG_CONCURRENCY_ERRORS_TO_RETRY:
-                raise  # the batch is retried as a whole
             if len(self) == 1:
                 _logger.warning("l10n_hu_zip: contact %s (id %s) not relinked: %s", self.display_name, self.id, error)
                 return self.browse()
@@ -154,17 +154,17 @@ class ResPartner(models.Model):
         """Relink all the Hungarian contacts, in batches, then deactivate the cron."""
         params = self.env["ir.config_parameter"].sudo()
         cron = self.env["ir.cron"]
-        last_id = int(params.get_param(RELINK_PARAM, 0))
+        last_id = params.get_int(RELINK_PARAM)
         remaining = self.with_context(active_test=False).search_count(
             self._l10n_hu_relink_domain() + [("id", ">", last_id)]
         )
         while True:
             last_id, count = self._l10n_hu_relink_batch(last_id)
             if not count:
-                params.set_param(RELINK_PARAM, 0)
+                params.set_int(RELINK_PARAM, 0)
                 cron._commit_progress(remaining=0, deactivate=True)
                 return
-            params.set_param(RELINK_PARAM, last_id)
+            params.set_int(RELINK_PARAM, last_id)
             remaining = max(remaining - count, 0)
             if cron._commit_progress(count, remaining=remaining) <= 0:
                 return

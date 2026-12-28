@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 {
     "name": "Hungarian City Database - Official Postal List",
-    "version": "19.0.1.1.0",
+    "version": "20.0.1.1.0",
     "icon": "static/description/l10n.png",
     "images": [
         "static/description/hungarian_city_list_screenshot.png",
