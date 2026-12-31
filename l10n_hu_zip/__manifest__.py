@@ -4,7 +4,7 @@
     "name": "Hungary - City from ZIP",
     "summary": "Fill in the Hungarian city and county from the postal code",
     "version": "19.0.1.1.5",
-    "author": "Terrabit",
+    "author": "Terrabit, Dorin Hongu",
     "website": "https://www.terrabit.ro",
     "category": "Localization",
     "countries": ["hu"],
